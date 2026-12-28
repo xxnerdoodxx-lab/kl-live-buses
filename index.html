@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KL live buses 3D</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden}
+body{font:16px/1.4 system-ui,sans-serif;color:#10203a;background:#dfe5ea}
+#map,#over{position:absolute;inset:0;width:100%;height:100%}#over{pointer-events:none}
+#bar{position:absolute;top:12px;left:12px;right:60px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;pointer-events:none}
+#bar>*{pointer-events:auto}
+#info{background:#fff;border-radius:10px;padding:8px 14px;box-shadow:0 1px 6px #0004}
+h1{font-size:18px;margin:0}#status{font-size:14px;max-width:420px}.bad{color:#b00020;font-weight:600}
+input,button{font:inherit;height:44px;border:0;border-radius:10px;padding:0 14px;background:#fff;color:inherit;box-shadow:0 1px 6px #0004}
+input{width:190px}button{cursor:pointer}button:hover{background:#eaf0f9}#ride{background:#10203a;color:#fff}#ride:hover{background:#243b63}
+@media(max-width:600px){#bar{gap:6px;right:56px}#status{font-size:13px}h1{font-size:16px}#info{padding:6px 10px}button,input{height:44px;padding:0 10px;font-size:14px}input{font-size:16px;width:140px}#card{padding:8px 12px;font-size:14px;bottom:44px}}
+:focus-visible{outline:3px solid #1558d6;outline-offset:1px}
+#card{position:absolute;left:12px;bottom:36px;background:#fff;border-radius:12px;padding:12px 16px;box-shadow:0 2px 10px #0005;min-width:220px}
+#card b{font-size:22px;display:block}#card[hidden]{display:none}
+.key{display:inline-block;width:12px;height:12px;border-radius:6px;margin:0 4px 0 10px;vertical-align:-1px}.r{background:#d3191f}.f{background:#1558d6}
+</style></head><body>
+<div id="map"></div><canvas id="over"></canvas>
+<div id="bar"><div id="info"><h1>KL live buses</h1><div id="status" role="status">Loading buses...</div></div>
+<button id="ride">Follow another bus</button><button id="kl">All KL</button><button id="eco">KL Eco City</button>
+<input id="q" type="search" placeholder="Bus, e.g. 750" aria-label="Filter by bus number"></div>
+<div id="card" hidden></div>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/three.js"></script>
+<script src="shared.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),BASE='https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana/?category=';
+const FEEDS=[['rapid-bus-kl',0,'Rapid KL bus'],['rapid-bus-mrtfeeder',1,'MRT feeder bus']],EVERY=30000;
+const COL=['#d3191f','#1558d6'],RAD=Math.PI/180,MLAT=110574,MLON=111160;
+// Route IDs carry an extra last digit: U7508 is bus 750, T7890 is T789
+const label=r=>{const m=/^([UT])(\d{3})\d$/.exec(r);return m?(m[1]==='T'?'T':'')+m[2]:r.replace(/ (In|Out)bound$/,'')||'?'};
+// ---- Shared learning: the hourly robot saves it on the repo's data branch ----
+const host=/^(.+)\.github\.io$/.exec(location.hostname);let shared=null;
+const LEARNED=host?'https://raw.githubusercontent.com/'+host[1]+'/'+(location.pathname.split('/')[1]||host[0])+'/data/learned.json':'learned.json';
+const start=(async()=>{try{const r=await fetch(LEARNED,{cache:'no-cache',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error(r.status);const t=await r.text();Learn.load(t);shared=JSON.parse(t).runs||[]}catch(e){console.warn('No shared learning yet',e.message)}})();
+// ---- Buses: always drawn at the estimated position for right now ----
+const buses=new Map();let ok=0,failed=[],sel=null,follow=false,mapNote='';
+function update(feed,cls,name,list){const now=performance.now(),seen=new Set();
+ for(const b of list){let k=feed+b.plate;while(seen.has(k))k+='+';seen.add(k);
+  let o=buses.get(k);const fresh=!o;
+  if(fresh)buses.set(k,o={x:b.lon,y:b.lat,a:b.dir,cls,name,feed,m:{route:b.route}});
+  o.label=label(b.route);o.route=b.route;o.speed=b.speed;o.plate=b.plate;o.time=b.time;
+  if(Learn.report(o.m??={},b.lon*MLON,b.lat*MLAT,b.dir*RAD,b.speed/3.6,b.time)&&fresh){const g=target(o);o.x=g[0]/MLON;o.y=g[1]/MLAT;o.a=g[2]/RAD}
+  o.m.route=b.route}
+ for(const[k,o]of buses)if(o.feed===feed&&!seen.has(k)){buses.delete(k);if(sel===o){sel=null;follow=false}}}
+const target=o=>Learn.at(o.m,Date.now()/1000-o.time);
+function step(now,dt){for(const o of buses.values()){const g=target(o),ex=g[0]-o.x*MLON,ey=g[1]-o.y*MLAT,d=Math.hypot(ex,ey);
+ if(d>1500){o.x=g[0]/MLON;o.y=g[1]/MLAT;o.a=g[2]/RAD;continue}
+ const back=ex*Math.sin(g[2])+ey*Math.cos(g[2])<0;
+ if(back&&d<250&&d>2)continue; // drawn too far ahead: wait for the real bus instead of reversing
+ const k=1-Math.exp(-dt/3500),mx=ex*k,my=ey*k;o.x+=mx/MLON;o.y+=my/MLAT;
+ const ta=d>25?Math.atan2(ex,ey)/RAD:g[2]/RAD;if(d>1)o.a+=(((ta-o.a)%360+540)%360-180)*Math.min(1,dt/500)}}
+let q='';const shown=o=>!q||o.label.toUpperCase().includes(q)||o.route.toUpperCase().includes(q);
+async function load(){failed=[];await Promise.all(FEEDS.map(async([id,cls,name])=>{try{
+  const r=await fetch(BASE+id,{cache:'no-store',signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error(r.status);
+  update(id,cls,name,read(await r.arrayBuffer()));ok=Date.now()}catch(e){failed.push(name)}}));status()}
+function status(){const s=$('status');s.className=ok&&!failed.length?'':'bad';
+ if(!ok){s.textContent='Cannot reach the live feed. Check your internet. Retrying every 30 seconds.';return}
+ const n=[...buses.values()].filter(shown).length;
+ s.textContent=(q?n+' of '+buses.size:n)+' buses, updated '+new Date(ok).toLocaleTimeString()+(failed.length?'. Not refreshing: '+failed.join(', '):'')+mapNote;
+ const L=Learn.stats();if(L)s.append(document.createElement('br'),'Average guess error: '+Math.round(L.err)+' m ('+Math.round(L.base)+' m without guessing)');
+ if(shared?.length){const r=shared[shared.length-1];s.append(document.createElement('br'),'Shared learning: '+shared.length+' sessions, last '+new Date(r.t).toLocaleString([],{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))}
+ if(!failed.length)s.insertAdjacentHTML('beforeend','<br><i class="key r" style="margin-left:0"></i>Rapid KL<i class="key f"></i>MRT feeder')}
+// ---- Map, no key needed ----
+const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[101.695,3.145],zoom:15.5,pitch:60,bearing:-20,maxPitch:75,canvasContextAttributes:{antialias:true},attributionControl:{customAttribution:'Bus data: data.gov.my'}});
+map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
+const FALL={version:8,sources:{s:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Tiles © Esri'}},layers:[{id:'bg',type:'background',paint:{'background-color':'#dfe5ea'}},{id:'s',type:'raster',source:'s'}]};
+let styled=false,swapped=false;
+const swap=()=>{if(styled||swapped)return;swapped=true;mapNote='. Backup flat map in use';map.setStyle(FALL,{diff:false});status()};
+map.on('error',e=>{console.warn(e.error?.message);if(!styled)swap()});setTimeout(swap,15000);
+// ---- 3D bus model: boxes with baked shading, x forward, z up, metres ----
+THREE.ColorManagement.enabled=false;
+function model(col){const P=[],C=[],c=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+ const box=(x0,x1,y0,y1,z0,z1,h)=>{const k=c(h),F=[[[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],1],[[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1],.92],[[x0,y0,z0],[x0,y1,z0],[x0,y1,z1],[x0,y0,z1],.7],[[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],.8],[[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1],.86]];
+  for(const[a,b,d,e,s]of F)for(const v of[a,b,d,a,d,e]){P.push(...v);C.push(...k.map(t=>t*s))}};
+ box(-6,6,-1.3,1.3,.45,3.1,col);box(-5.8,5.7,-1.15,1.15,3.1,3.25,'#f4f4f4');box(-3.5,-.5,-.8,.8,3.25,3.6,'#d5d9de');
+ for(let i=0;i<6;i++){const x=-5.5+i*1.75;box(x,x+1.5,-1.34,1.34,1.6,2.7,'#1b2a3c')}
+ box(5,6.05,-1.15,1.15,1.35,2.75,'#1b2a3c');box(5,6.06,-.9,.9,2.8,3.02,'#ffb400');
+ box(5,6.07,-1.15,-.75,.7,1,'#fff6c8');box(5,6.07,.75,1.15,.7,1,'#fff6c8');box(-6.05,-5,-1.15,1.15,1.7,2.7,'#1b2a3c');box(-6.06,-5,-1.2,-.85,.8,1.2,'#7a0008');box(-6.06,-5,.85,1.2,.8,1.2,'#7a0008');
+ box(-6.02,6.02,-1.33,1.33,1.15,1.35,'#ffffff');
+ for(const x of[-3.6,3.6])box(x-.55,x+.55,-1.36,1.36,0,1.05,'#15181c');
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));return g}
+const MAX=1500,size=()=>{const mpp=40075016/(512*2**map.getZoom());return Math.max(1.15,42*mpp/12)};
+let last=performance.now();
+const layer={id:'buses',type:'custom',renderingMode:'3d',
+ onAdd(m,gl){this.cam=new THREE.Camera();this.scene=new THREE.Scene();
+  this.mesh=COL.map(c=>{const i=new THREE.InstancedMesh(model(c),new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}),MAX);i.frustumCulled=false;i.count=0;this.scene.add(i);return i});
+  this.r=new THREE.WebGLRenderer({canvas:m.getCanvas(),context:gl,antialias:true});this.r.autoClear=false;this.r.outputColorSpace=THREE.LinearSRGBColorSpace},
+ render(gl,args){const o=maplibregl.MercatorCoordinate.fromLngLat(map.getCenter()),s=o.meterInMercatorCoordinateUnits(),k=size(),n=[0,0],M=new THREE.Matrix4(),S=new THREE.Matrix4();
+  for(const b of buses.values()){if(!shown(b)||n[b.cls]>=MAX)continue;const c=maplibregl.MercatorCoordinate.fromLngLat([b.x,b.y]);
+   const z=k*(b===sel?1.25:1);M.makeRotationZ((90-b.a)*RAD).multiply(S.makeScale(z,z,z)).setPosition((c.x-o.x)/s,-(c.y-o.y)/s,0);this.mesh[b.cls].setMatrixAt(n[b.cls]++,M)}
+  this.mesh.forEach((m,i)=>{m.count=n[i];m.instanceMatrix.needsUpdate=true});
+  this.cam.projectionMatrix.fromArray(args.defaultProjectionData.mainMatrix).multiply(M.makeTranslation(o.x,o.y,0)).multiply(S.makeScale(s,-s,s));
+  this.r.resetState();this.r.clearDepth();this.r.render(this.scene,this.cam);this.r.resetState()}};
+map.on('style.load',()=>{styled=!swapped;
+ for(const l of map.getStyle().layers)if(l.type==='fill-extrusion')map.setPaintProperty(l.id,'fill-extrusion-opacity',.55);
+ const L=map.getStyle().layers;
+ if(map.getSource('openmaptiles')&&!L.some(l=>l.type==='fill-extrusion'))map.addLayer({id:'b3d',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:14,paint:{'fill-extrusion-color':'#d9d4cb','fill-extrusion-height':['coalesce',['get','render_height'],8],'fill-extrusion-base':['coalesce',['get','render_min_height'],0],'fill-extrusion-opacity':.8}});
+ map.addLayer(layer)});
+// ---- Labels ----
+const cv=$('over'),cx=cv.getContext('2d');let hits=[];
+function labels(){const d=devicePixelRatio||1,W=innerWidth,H=innerHeight;if(cv.width!==Math.round(W*d)||cv.height!==Math.round(H*d)){cv.width=Math.round(W*d);cv.height=Math.round(H*d)}
+ cx.setTransform(d,0,0,d,0,0);cx.clearRect(0,0,W,H);cx.font='700 13px system-ui,sans-serif';cx.textAlign='center';cx.textBaseline='middle';hits=[];const used=[],bd=map.getBounds();
+ const list=[...buses.values()].filter(b=>shown(b)&&bd.contains([b.x,b.y])).sort((a,b)=>(b===sel)-(a===sel));
+ for(const b of list){const p=map.project([b.x,b.y]);if(p.x<-20||p.y<-20||p.x>W+20||p.y>H+20)continue;hits.push([p.x,p.y,b]);
+  const w=cx.measureText(b.label).width+16,x=p.x,y=p.y-(b===sel?52:38);if(used.some(u=>Math.abs(u[0]-x)<(u[2]+w)/2+2&&Math.abs(u[1]-y)<24))continue;used.push([x,y,w]);
+  cx.fillStyle=COL[b.cls];cx.strokeStyle='#fff';cx.lineWidth=b===sel?4:2;cx.beginPath();cx.roundRect(x-w/2,y-11,w,22,11);cx.stroke();cx.fill();cx.fillStyle='#fff';cx.fillText(b.label,x,y+1)}}
+// ---- Follow ----
+let flying=0,cardT=0;
+function pick(b){sel=b;follow=true;flying=performance.now()+1900;map.flyTo({center:[b.x,b.y],zoom:Math.max(17,map.getZoom()),pitch:62,bearing:b.a-35,duration:1800,essential:true});cardT=0}
+function another(){const c=[101.695,3.145],l=[...buses.values()].filter(b=>b!==sel&&shown(b)&&b.m.v>4&&Date.now()/1000-b.time<90);
+ l.sort((a,b)=>Math.hypot(a.x-c[0],a.y-c[1])-Math.hypot(b.x-c[0],b.y-c[1]));if(l.length)pick(l[sel?Math.floor(Math.random()*l.length):0])}
+function card(){const e=$('card');e.hidden=!sel;if(!sel)return;e.replaceChildren();const add=(t,s='div')=>{const x=document.createElement(s);x.textContent=t;e.append(x)};
+ add('Bus '+sel.label,'b');add(sel.name);add('Plate: '+(sel.plate||'not given'));add('Estimated speed: '+Math.round(sel.m.v*3.6)+' km/h');
+ if(sel.time)add('Last real position: '+Math.max(0,Math.round(Date.now()/1000-sel.time))+' sec ago');add(follow?'Following. Drag the map to stop.':'Click the bus to follow it.')}
+map.on('dragstart',()=>{follow=false;cardT=0});
+map.on('click',e=>{let best=null,d=45;for(const[x,y,b]of hits){const r=Math.min(Math.hypot(x-e.point.x,y-e.point.y),Math.hypot(x-e.point.x,y-38-e.point.y));if(r<d){d=r;best=b}}if(best)pick(best);else{sel=null;follow=false;cardT=0}});
+const go=(c,z)=>{sel=null;follow=false;cardT=0;map.flyTo({center:c,zoom:z,pitch:z<14?45:60,duration:1500,essential:true})};
+$('kl').onclick=()=>go([101.68,3.13],12);$('eco').onclick=()=>go([101.6745,3.1175],16);$('ride').onclick=another;
+$('q').oninput=()=>{q=$('q').value.trim().toUpperCase();if(sel&&!shown(sel)){sel=null;follow=false}status()};
+function frame(now){const dt=Math.min(100,now-last);last=now;step(now,dt);
+ if(follow&&sel&&now>flying&&!map.isZooming()&&!map.isRotating())map.jumpTo({center:[sel.x,sel.y]});
+ map.triggerRepaint();labels();if(now>cardT){card();cardT=now+1000}requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+start.then(async function loop(){const first=!ok;await load();if(first&&ok)another();setTimeout(loop,EVERY)});
+window.__t={buses,map,get sel(){return sel}};
+}
+</script></body></html>
