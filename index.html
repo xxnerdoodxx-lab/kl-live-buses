@@ -26,8 +26,8 @@ input{width:190px}button{cursor:pointer}button:hover{background:#eaf0f9}#ride{ba
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/three.js"></script>
 <script src="vendor/mvt.js"></script>
-<script src="shared.js?v=2"></script>
-<script src="roads.js?v=2"></script>
+<script src="shared.js?v=3"></script>
+<script src="roads.js?v=3"></script>
 <script>
 {
 const $=i=>document.getElementById(i),BASE='https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana/?category=';
@@ -38,7 +38,8 @@ const label=r=>{const m=/^([UT])(\d{3})\d$/.exec(r);return m?(m[1]==='T'?'T':'')
 // ---- Shared learning: the hourly robot saves it on the repo's data branch ----
 const host=/^(.+)\.github\.io$/.exec(location.hostname);let shared=null;
 const LEARNED=host?'https://raw.githubusercontent.com/'+host[1]+'/'+(location.pathname.split('/')[1]||host[0])+'/data/learned.json':'learned.json';
-const start=(async()=>{try{const r=await fetch(LEARNED,{cache:'no-cache',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error(r.status);const t=await r.text();Learn.load(t);shared=JSON.parse(t).runs||[]}catch(e){console.warn('No shared learning yet',e.message)}})();
+const start=(async()=>{try{const r=await fetch('routes.json?v=3',{signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error(r.status);Lines.load(await r.json())}catch(e){console.warn('No official routes',e.message)}
+ try{const r=await fetch(LEARNED,{cache:'no-cache',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error(r.status);const t=await r.text();Learn.load(t);shared=JSON.parse(t).runs||[]}catch(e){console.warn('No shared learning yet',e.message)}})();
 // ---- Buses: always drawn at the estimated position for right now ----
 const buses=new Map();let ok=0,failed=[],sel=null,follow=false,mapNote='';
 function update(feed,cls,name,list){const now=performance.now(),seen=new Set();
@@ -52,12 +53,17 @@ function update(feed,cls,name,list){const now=performance.now(),seen=new Set();
  for(const[k,o]of buses)if(o.feed===feed&&!seen.has(k)){buses.delete(k);if(sel===o){sel=null;follow=false}}}
 const target=o=>Learn.at(o.m,Date.now()/1000-o.time);
 // Where roads are loaded, a bus may only drive along them (see roads.js)
+const goal=o=>Lines.ahead(o.m.q,o.m.v,Math.max(0,Math.min(100,age(o))));
 const age=o=>Date.now()/1000-o.time;
-function plan(o){if(!o.m.path)return;o.pt=o.m.t;const had=o.road;Roads.plan(o,o.m,o.x*MLON,o.y*MLAT,had?o.a*RAD:target(o)[2],o.m.path.hint,Learn.gone(o.m,age(o)))}
+// On an official route: carry on along the same line. If the line changed (turned back at the terminus), move over to it.
+function plan(o){if(!o.m.path)return;o.pt=o.m.t;const q=o.m.q;
+ if(q){o.road=null;if(!o.on||o.on.L!==q.L){const c=o.on&&Lines.match(o.route,o.x*MLON,o.y*MLAT,o.a*RAD,2,null,0);o.on={L:q.L,s:c&&c.L===q.L?c.s:goal(o)}}return}
+ o.on=null;const had=o.road;Roads.plan(o,o.m,o.x*MLON,o.y*MLAT,had?o.a*RAD:target(o)[2],o.m.path.hint,Learn.gone(o.m,age(o)))}
 let roadsBusy=false;async function roads(){if(roadsBusy||map.getZoom()<13)return;const u=map.getSource('openmaptiles')?.tiles?.[0];if(!u)return;roadsBusy=true;
  try{const c=map.getCenter();if(await Roads.load(u,c.lng*MLON,c.lat*MLAT,map.getZoom()<14.5?3500:2200))for(const o of buses.values())plan(o)}catch(e){console.warn('Roads',e.message)}roadsBusy=false}
 setInterval(roads,1500);
 function step(now,dt){for(const o of buses.values()){
+ if(o.on&&o.m.q){const w=goal(o),d=w-o.on.s;if(d>900||d<-500)o.on.s=w;else if(d>0)o.on.s+=Math.min(d*(1-Math.exp(-dt/2500)),Math.max(14,o.m.v*4)*dt/1000);const g=Lines.at(o.on.L,o.on.s);o.x=g[0]/MLON;o.y=g[1]/MLAT;o.a+=(((g[2]/RAD-o.a)%360+540)%360-180)*Math.min(1,dt/350);continue}
  if(o.road){const g=Roads.step(o,Learn.gone(o.m,age(o)),o.m.v,dt);o.x=g[0]/MLON;o.y=g[1]/MLAT;o.a+=(((g[2]/RAD-o.a)%360+540)%360-180)*Math.min(1,dt/350);continue}
  const g=target(o),ex=g[0]-o.x*MLON,ey=g[1]-o.y*MLAT,d=Math.hypot(ex,ey);
  if(d>1500){o.x=g[0]/MLON;o.y=g[1]/MLAT;o.a=g[2]/RAD;continue}
@@ -127,7 +133,7 @@ function another(){const c=[101.695,3.145],l=[...buses.values()].filter(b=>b!==s
  l.sort((a,b)=>Math.hypot(a.x-c[0],a.y-c[1])-Math.hypot(b.x-c[0],b.y-c[1]));if(l.length)pick(l[sel?Math.floor(Math.random()*l.length):0])}
 function card(){const e=$('card');e.hidden=!sel;if(!sel)return;e.replaceChildren();const add=(t,s='div')=>{const x=document.createElement(s);x.textContent=t;e.append(x)};
  add('Bus '+sel.label,'b');add(sel.name);add('Plate: '+(sel.plate||'not given'));add('Estimated speed: '+Math.round(sel.m.v*3.6)+' km/h');
- if(sel.time)add('Last real position: '+Math.max(0,Math.round(Date.now()/1000-sel.time))+' sec ago');add(sel.road?'Driving on: roads':'Driving on: rough estimate, no road found nearby');add(follow?'Following. Drag the map to stop.':'Click the bus to follow it.')}
+ if(sel.time)add('Last real position: '+Math.max(0,Math.round(Date.now()/1000-sel.time))+' sec ago');add(sel.on?'Driving on: its official route':sel.road?'Driving on: roads':'Driving on: rough estimate, no road found nearby');add(follow?'Following. Drag the map to stop.':'Click the bus to follow it.')}
 map.on('dragstart',()=>{follow=false;cardT=0});
 map.on('click',e=>{let best=null,d=45;for(const[x,y,b]of hits){const r=Math.min(Math.hypot(x-e.point.x,y-e.point.y),Math.hypot(x-e.point.x,y-38-e.point.y));if(r<d){d=r;best=b}}if(best)pick(best);else{sel=null;follow=false;cardT=0}});
 const go=(c,z)=>{sel=null;follow=false;cardT=0;map.flyTo({center:c,zoom:z,pitch:z<14?45:60,duration:1500,essential:true})};

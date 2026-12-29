@@ -1,5 +1,6 @@
 // Hourly robot: watches the live feed for a while, learns, then writes learned.json
-const fs=require('fs'),{read,Learn}=require('./shared.js');
+const fs=require('fs'),{read,Learn,Lines}=require('./shared.js');
+Lines.load(JSON.parse(fs.readFileSync(__dirname+'/routes.json','utf8')));
 const FILE=process.argv[2]||'learned.json',MIN=+(process.argv[3]||20),R=Math.PI/180;
 const FEEDS=['rapid-bus-kl','rapid-bus-mrtfeeder'].map(c=>'https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana/?category='+c);
 let runs=[];
@@ -18,7 +19,7 @@ const buses=new Map(),sleep=ms=>new Promise(r=>setTimeout(r,ms));let good=0;
    catch(e){console.log('Feed problem:',e.message)}}));
   await sleep(Math.max(0,30000-(Date.now()-t0)))}
  if(!good){console.error('The feed never answered, so nothing was saved.');process.exit(1)}
- const s=Learn.stats();if(s)runs.push({t:Date.now(),error:Math.round(s.err),noGuess:Math.round(s.base),n:s.n});
+ const s=Learn.stats();if(s)runs.push({t:Date.now(),error:Math.round(s.err),withoutLearning:Math.round(s.plain),way:'routes',noGuess:Math.round(s.base),n:s.n});
  const out=JSON.stringify({runs:runs.slice(-2000),...JSON.parse(Learn.save())}),after=Object.keys(JSON.parse(out).trails).length;
  if(after<before*.7){console.error('Learning shrank from',before,'to',after,'routes. Not saving.');process.exit(1)}
  fs.writeFileSync(FILE,out);
