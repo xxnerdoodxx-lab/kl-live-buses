@@ -1,0 +1,42 @@
+name: Fetch road data
+on:
+  push:
+    branches: [roads-build]
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - run: |
+          mkdir out && cd out
+          for c in rapid-bus-kl rapid-bus-mrtfeeder; do
+            curl -sSL --retry 3 -m 120 -o /tmp/$c.zip -w "$c %{http_code} %{size_download}\n" "https://api.data.gov.my/gtfs-static/prasarana?category=$c" | tee -a log.txt
+            mkdir $c && unzip -o -q /tmp/$c.zip -d $c || echo "$c unzip failed" | tee -a log.txt
+            wc -l $c/* | tee -a log.txt; (cd $c && for f in *.txt; do echo "== $f"; head -3 $f; done) | tee -a log.txt
+            rm -f $c/stop_times.txt
+          done
+          cat > /tmp/q <<'Q'
+          [out:json][timeout:240][maxsize:1000000000];
+          (way[highway~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|busway)(_link)?$"](2.80,101.35,3.36,101.90);
+           way[highway=service][~"^(bus|psv)$"~"yes|designated"](2.80,101.35,3.36,101.90););
+          out body qt;>;out skel qt;
+          Q
+          for u in https://overpass-api.de/api/interpreter https://overpass.kumi.systems/api/interpreter https://overpass.private.coffee/api/interpreter; do
+            curl -sS -m 300 -A "kl-live-buses (github.com/${{ github.repository }})" --data-urlencode "data@/tmp/q" -o /tmp/r.json -w "$u %{http_code} %{size_download}\n" $u | tee -a log.txt
+            python3 -c "import json;d=json.load(open('/tmp/r.json'));print(len(d['elements']));assert len(d['elements'])>10000" && break
+          done
+          python3 - <<'P' || echo "road file failed" | tee -a log.txt
+          import json
+          d=json.load(open('/tmp/r.json'));N={};W=[]
+          for e in d['elements']:
+              if e['type']=='node':N[e['id']]=[round(e['lon'],6),round(e['lat'],6)]
+              else:
+                  t=e['tags'];W.append([t['highway'],t.get('oneway',''),t.get('junction',''),t.get('access',''),e['nodes']])
+          json.dump({'nodes':N,'ways':W},open('roads_raw.json','w'),separators=(',',':'))
+          P
+          [ -f roads_raw.json ] && gzip -9 roads_raw.json
+          git init -q -b rawdata; git add -A
+          git -c user.name="bus-robot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Raw public route and road data"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" rawdata
