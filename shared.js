@@ -18,10 +18,10 @@ const Learn=(()=>{let trails={},f=.85,num=0,den=0;const err=[],base=[],hyp=Math.
  function path(b,x,y,a,need){let best=null,bd=60;
   for(const t of trails[b.route]||[]){if(t===b.trail)continue;const p=t.p;for(let i=0;i<p.length-1;i++){const[x0,y0]=p[i],[x1,y1]=p[i+1],dx=x1-x0,dy=y1-y0,L=hyp(dx,dy);if(L<5||L>900)continue;
    const u=((x-x0)*dx+(y-y0)*dy)/L/L;if(u<0||u>1)continue;const d=hyp(x0+u*dx-x,y0+u*dy-y);if(d<bd&&turn(Math.atan2(dx,dy),a)<.7){bd=d;best=[p,i+1]}}}
-  const out=[[x,y]];let left=need;
+  const out=[[x,y]];let left=need;const hint=best?best[0].slice(best[1],best[1]+40):null;
   if(best){for(let[p,i]=best;i<p.length&&left>0;i++){const q=out[out.length-1],d=hyp(p[i][0]-q[0],p[i][1]-q[1]);if(d<1)continue;out.push(p[i]);left-=d}}
   if(left>0){const n=out.length,q=out[n-1];if(n>1)a=Math.atan2(q[0]-out[n-2][0],q[1]-out[n-2][1]);out.push([q[0]+Math.sin(a)*left,q[1]+Math.cos(a)*left])}
-  return{p:out,learned:!!best}}
+  return{p:out,learned:!!best,hint}}
  function at(b,sec){let d=b.v*f*Math.max(0,Math.min(100,sec));const p=b.path.p;for(let i=0;i<p.length-1;i++){const dx=p[i+1][0]-p[i][0],dy=p[i+1][1]-p[i][1],L=hyp(dx,dy);if(d<=L||i===p.length-2){const u=L?Math.min(1,d/L):0;return[p[i][0]+dx*u,p[i][1]+dy*u,L?Math.atan2(dx,dy):b.dir]}d-=L}return[...p[0],b.dir]}
  // b: persistent bus state. x,y metres, dir radians, sp m/s, t seconds
  function report(b,x,y,dir,sp,t){
@@ -34,8 +34,9 @@ const Learn=(()=>{let trails={},f=.85,num=0,den=0;const err=[],base=[],hyp=Math.
   if(b.route){if(!b.trail){b.trail={p:[]};b.trailRoute=b.route;const l=trails[b.route]??=[];l.push(b.trail);if(l.length>20)l.shift()}
    const p=b.trail.p,q=p[p.length-1];if(!q||hyp(q[0]-x,q[1]-y)>15){p.push([Math.round(x),Math.round(y)]);if(p.length>250)p.shift()}}
   Object.assign(b,{t,rx:x,ry:y,dir,v:b.ema==null?sp:.5*sp+.5*b.ema});b.path=path(b,x,y,dir,b.v*1.2*100+1);return true}
+ const gone=(b,sec)=>b.v*f*Math.max(0,Math.min(100,sec));
  const mean=a=>a.reduce((s,x)=>s+x,0)/a.length;
- return{report,at,stats:()=>err.length<50?null:{err:mean(err),base:mean(base),f,n:err.length},
+ return{report,at,gone,stats:()=>err.length<50?null:{err:mean(err),base:mean(base),f,n:err.length},
   save:()=>JSON.stringify({f,num,den,trails:Object.fromEntries(Object.entries(trails).map(([k,l])=>[k,l.filter(t=>t.p.length>3).map(t=>t.p)]))}),
   load:s=>{const o=JSON.parse(s);f=o.f;num=o.num;den=o.den;trails=Object.fromEntries(Object.entries(o.trails).map(([k,l])=>[k,l.map(p=>({p}))]))}}})();
 if(typeof module!=='undefined')module.exports={read,Learn};

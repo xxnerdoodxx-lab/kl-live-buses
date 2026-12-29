@@ -25,7 +25,9 @@ input{width:190px}button{cursor:pointer}button:hover{background:#eaf0f9}#ride{ba
 <div id="card" hidden></div>
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/three.js"></script>
-<script src="shared.js"></script>
+<script src="vendor/mvt.js"></script>
+<script src="shared.js?v=2"></script>
+<script src="roads.js?v=2"></script>
 <script>
 {
 const $=i=>document.getElementById(i),BASE='https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana/?category=';
@@ -45,10 +47,19 @@ function update(feed,cls,name,list){const now=performance.now(),seen=new Set();
   if(fresh)buses.set(k,o={x:b.lon,y:b.lat,a:b.dir,cls,name,feed,m:{route:b.route}});
   o.label=label(b.route);o.route=b.route;o.speed=b.speed;o.plate=b.plate;o.time=b.time;
   if(Learn.report(o.m??={},b.lon*MLON,b.lat*MLAT,b.dir*RAD,b.speed/3.6,b.time)&&fresh){const g=target(o);o.x=g[0]/MLON;o.y=g[1]/MLAT;o.a=g[2]/RAD}
+  if(o.m.t!==o.pt)plan(o);
   o.m.route=b.route}
  for(const[k,o]of buses)if(o.feed===feed&&!seen.has(k)){buses.delete(k);if(sel===o){sel=null;follow=false}}}
 const target=o=>Learn.at(o.m,Date.now()/1000-o.time);
-function step(now,dt){for(const o of buses.values()){const g=target(o),ex=g[0]-o.x*MLON,ey=g[1]-o.y*MLAT,d=Math.hypot(ex,ey);
+// Where roads are loaded, a bus may only drive along them (see roads.js)
+const age=o=>Date.now()/1000-o.time;
+function plan(o){if(!o.m.path)return;o.pt=o.m.t;const had=o.road;Roads.plan(o,o.m,o.x*MLON,o.y*MLAT,had?o.a*RAD:target(o)[2],o.m.path.hint,Learn.gone(o.m,age(o)))}
+let roadsBusy=false;async function roads(){if(roadsBusy||map.getZoom()<13)return;const u=map.getSource('openmaptiles')?.tiles?.[0];if(!u)return;roadsBusy=true;
+ try{const c=map.getCenter();if(await Roads.load(u,c.lng*MLON,c.lat*MLAT,map.getZoom()<14.5?3500:2200))for(const o of buses.values())plan(o)}catch(e){console.warn('Roads',e.message)}roadsBusy=false}
+setInterval(roads,1500);
+function step(now,dt){for(const o of buses.values()){
+ if(o.road){const g=Roads.step(o,Learn.gone(o.m,age(o)),o.m.v,dt);o.x=g[0]/MLON;o.y=g[1]/MLAT;o.a+=(((g[2]/RAD-o.a)%360+540)%360-180)*Math.min(1,dt/350);continue}
+ const g=target(o),ex=g[0]-o.x*MLON,ey=g[1]-o.y*MLAT,d=Math.hypot(ex,ey);
  if(d>1500){o.x=g[0]/MLON;o.y=g[1]/MLAT;o.a=g[2]/RAD;continue}
  const back=ex*Math.sin(g[2])+ey*Math.cos(g[2])<0;
  if(back&&d<250&&d>2)continue; // drawn too far ahead: wait for the real bus instead of reversing
@@ -116,7 +127,7 @@ function another(){const c=[101.695,3.145],l=[...buses.values()].filter(b=>b!==s
  l.sort((a,b)=>Math.hypot(a.x-c[0],a.y-c[1])-Math.hypot(b.x-c[0],b.y-c[1]));if(l.length)pick(l[sel?Math.floor(Math.random()*l.length):0])}
 function card(){const e=$('card');e.hidden=!sel;if(!sel)return;e.replaceChildren();const add=(t,s='div')=>{const x=document.createElement(s);x.textContent=t;e.append(x)};
  add('Bus '+sel.label,'b');add(sel.name);add('Plate: '+(sel.plate||'not given'));add('Estimated speed: '+Math.round(sel.m.v*3.6)+' km/h');
- if(sel.time)add('Last real position: '+Math.max(0,Math.round(Date.now()/1000-sel.time))+' sec ago');add(follow?'Following. Drag the map to stop.':'Click the bus to follow it.')}
+ if(sel.time)add('Last real position: '+Math.max(0,Math.round(Date.now()/1000-sel.time))+' sec ago');add(sel.road?'Driving on: roads':'Driving on: rough estimate, no road found nearby');add(follow?'Following. Drag the map to stop.':'Click the bus to follow it.')}
 map.on('dragstart',()=>{follow=false;cardT=0});
 map.on('click',e=>{let best=null,d=45;for(const[x,y,b]of hits){const r=Math.min(Math.hypot(x-e.point.x,y-e.point.y),Math.hypot(x-e.point.x,y-38-e.point.y));if(r<d){d=r;best=b}}if(best)pick(best);else{sel=null;follow=false;cardT=0}});
 const go=(c,z)=>{sel=null;follow=false;cardT=0;map.flyTo({center:c,zoom:z,pitch:z<14?45:60,duration:1500,essential:true})};
@@ -127,6 +138,6 @@ function frame(now){const dt=Math.min(100,now-last);last=now;step(now,dt);
  map.triggerRepaint();labels();if(now>cardT){card();cardT=now+1000}requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 start.then(async function loop(){const first=!ok;await load();if(first&&ok)another();setTimeout(loop,EVERY)});
-window.__t={buses,map,get sel(){return sel}};
+window.__t={buses,map,Roads,get sel(){return sel}};
 }
 </script></body></html>
