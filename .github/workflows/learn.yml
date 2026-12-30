@@ -1,7 +1,7 @@
 name: Learn from live buses
 on:
   schedule:
-    # GitHub often skips scheduled runs, so ask 4 times an hour. The check below keeps it to about one session an hour.
+    # GitHub skips most scheduled runs, so ask often and learn for 2 hours each time it does start.
     - cron: "7,22,37,52 22,23,0-15 * * *" # 6am to midnight Malaysia time
   workflow_dispatch:
 permissions:
@@ -10,7 +10,7 @@ concurrency: learn
 jobs:
   learn:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 145
     steps:
       - uses: actions/checkout@v4
       - name: Skip if it already learned in the last 50 minutes
@@ -35,9 +35,9 @@ jobs:
           else
             cp learned.json out/learned.json
           fi
-      - name: Watch the buses for 20 minutes
+      - name: Watch the buses for 2 hours
         if: steps.due.outputs.go == 'yes'
-        run: node collect.js out/learned.json 20
+        run: node collect.js out/learned.json 120
       - name: Save to the data branch
         if: steps.due.outputs.go == 'yes'
         run: |

@@ -60,7 +60,7 @@ const Learn=(()=>{let trails={},f=.85,num=0,den=0;const err=[],base=[],plain=[],
   Object.assign(b,{t,rx:x,ry:y,dir,v:b.ema==null?sp:.5*sp+.5*b.ema});b.path=b.q?{p:Lines.slice(b.q,b.v*120+1),learned:true,hint:null}:path(b,x,y,dir,b.v*1.2*100+1);return true}
  const gone=(b,sec)=>b.v*f*Math.max(0,Math.min(100,sec));
  const mean=a=>a.reduce((s,x)=>s+x,0)/a.length;
- return{report,at,gone,stats:()=>err.length<50?null:{err:mean(err),base:mean(base),plain:mean(plain),f,n:err.length},
+ return{report,at,gone,reset:()=>{err.length=base.length=plain.length=0},stats:()=>err.length<50?null:{err:mean(err),base:mean(base),plain:mean(plain),f,n:err.length},
   save:()=>JSON.stringify({f,num,den,speeds:Lines.save(),trails:Object.fromEntries(Object.entries(trails).map(([k,l])=>[k,l.filter(t=>t.p.length>3).map(t=>t.p)]))}),
   load:s=>{const o=JSON.parse(s);Lines.restore(o.speeds);f=o.f;num=o.num;den=o.den;trails=Object.fromEntries(Object.entries(o.trails).map(([k,l])=>[k,l.map(p=>({p}))]))}}})();
 if(typeof module!=='undefined')module.exports={read,Learn,Lines};
