@@ -13,20 +13,30 @@ h1{font-size:18px;margin:0}#status{font-size:14px;max-width:420px}.bad{color:#b0
 input,button{font:inherit;height:44px;border:0;border-radius:10px;padding:0 14px;background:#fff;color:inherit;box-shadow:0 1px 6px #0004}
 input{width:190px}button{cursor:pointer}button:hover{background:#eaf0f9}#ride{background:#10203a;color:#fff}#ride:hover{background:#243b63}
 @media(max-width:600px){#bar{gap:6px;right:56px}#status{font-size:13px}h1{font-size:16px}#info{padding:6px 10px}button,input{height:44px;padding:0 10px;font-size:14px}input{font-size:16px;width:140px}#card{padding:8px 12px;font-size:14px;bottom:44px}}
+#find{position:relative;width:300px}#place{width:100%}
+#list{position:absolute;top:50px;left:0;right:0;z-index:3;margin:0;padding:4px;list-style:none;background:#fff;border-radius:10px;box-shadow:0 4px 16px #0006;max-height:min(340px,50vh);overflow:auto}
+#list li{padding:11px 12px;border-radius:7px;cursor:pointer}#list li[aria-selected=true],#list li:hover{background:#eaf0f9}#list li.note{cursor:default;background:none;color:#4a5870;font-size:14px}
+#near{position:absolute;left:12px;bottom:36px;width:330px;max-height:46vh;display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 2px 10px #0005;overflow:hidden}#near[hidden],#list[hidden],#back[hidden]{display:none}
+#near header{display:flex;gap:8px;align-items:flex-start;padding:12px 8px 8px 16px}#near h2{font-size:18px;line-height:1.2;margin:0;overflow-wrap:anywhere}#near header>div{flex:1}#near small{display:block;font-size:13px;color:#4a5870}
+#shut{box-shadow:none;width:44px;padding:0;font-size:22px;line-height:1}#rows{overflow:auto;padding:0 8px 8px}
+#rows button{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;width:100%;height:auto;min-height:52px;padding:6px 8px;box-shadow:none;text-align:left}#rows i{font-style:normal;font-weight:700;color:#fff;border-radius:11px;padding:2px 9px}#rows b{font-size:17px;white-space:nowrap}#rows p{margin:8px}
+#back{display:block;margin-top:8px;background:#10203a;color:#fff}#back:hover{background:#243b63}
+@media(max-width:600px){#find{width:100%}#near{left:8px;right:8px;width:auto;bottom:40px;max-height:38vh}body.busy #info{display:none}}
 :focus-visible{outline:3px solid #1558d6;outline-offset:1px}
 #card{position:absolute;left:12px;bottom:36px;background:#fff;border-radius:12px;padding:12px 16px;box-shadow:0 2px 10px #0005;min-width:220px}
 #card b{font-size:22px;display:block}#card[hidden]{display:none}
 .key{display:inline-block;width:12px;height:12px;border-radius:6px;margin:0 4px 0 10px;vertical-align:-1px}.r{background:#d3191f}.f{background:#1558d6}
 </style></head><body>
 <div id="map"></div><canvas id="over"></canvas>
-<div id="bar"><div id="info"><h1>KL live buses</h1><div id="status" role="status">Loading buses...</div></div>
+<div id="bar"><div id="find"><input id="place" type="search" placeholder="Search a place, e.g. Mid Valley" aria-label="Search a place" role="combobox" aria-expanded="false" aria-controls="list" autocomplete="off"><ul id="list" role="listbox" hidden></ul></div><div id="info"><h1>KL live buses</h1><div id="status" role="status">Loading buses...</div></div>
 <button id="ride">Follow another bus</button><button id="kl">All KL</button><button id="eco">KL Eco City</button>
 <input id="q" type="search" placeholder="Bus, e.g. 750" aria-label="Filter by bus number"></div>
-<div id="card" hidden></div>
+<section id="near" aria-label="Buses near this place" hidden><header><div><h2 id="pname"></h2><small id="pinfo"></small></div><button id="shut" aria-label="Close">×</button></header><div id="rows"></div></section>
+<div id="card" hidden><div id="facts"></div><button id="back" hidden></button></div>
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/three.js"></script>
 <script src="vendor/mvt.js"></script>
-<script src="shared.js?v=3"></script>
+<script src="shared.js?v=4"></script>
 <script src="roads.js?v=3"></script>
 <script>
 {
@@ -121,29 +131,65 @@ map.on('style.load',()=>{styled=!swapped;
 // ---- Labels ----
 const cv=$('over'),cx=cv.getContext('2d');let hits=[];
 function labels(){const d=devicePixelRatio||1,W=innerWidth,H=innerHeight;if(cv.width!==Math.round(W*d)||cv.height!==Math.round(H*d)){cv.width=Math.round(W*d);cv.height=Math.round(H*d)}
- cx.setTransform(d,0,0,d,0,0);cx.clearRect(0,0,W,H);cx.font='700 13px system-ui,sans-serif';cx.textAlign='center';cx.textBaseline='middle';hits=[];const used=[],bd=map.getBounds();
+ cx.setTransform(d,0,0,d,0,0);cx.clearRect(0,0,W,H);cx.font='700 13px system-ui,sans-serif';cx.textAlign='center';cx.textBaseline='middle';hits=[];pin();const used=[],bd=map.getBounds();
  const list=[...buses.values()].filter(b=>shown(b)&&bd.contains([b.x,b.y])).sort((a,b)=>(b===sel)-(a===sel));
  for(const b of list){const p=map.project([b.x,b.y]);if(p.x<-20||p.y<-20||p.x>W+20||p.y>H+20)continue;hits.push([p.x,p.y,b]);
   const w=cx.measureText(b.label).width+16,x=p.x,y=p.y-(b===sel?52:38);if(used.some(u=>Math.abs(u[0]-x)<(u[2]+w)/2+2&&Math.abs(u[1]-y)<24))continue;used.push([x,y,w]);
   cx.fillStyle=COL[b.cls];cx.strokeStyle='#fff';cx.lineWidth=b===sel?4:2;cx.beginPath();cx.roundRect(x-w/2,y-11,w,22,11);cx.stroke();cx.fill();cx.fillStyle='#fff';cx.fillText(b.label,x,y+1)}}
+// ---- Search a place, see the buses coming to it ----
+let spot=null,P={places:[],stops:[]},pick0=-1,opts=[],held=0;
+fetch('places.json?v=4').then(r=>r.ok?r.json():Promise.reject(Error(r.status))).then(o=>{P=o;P.places.push(['KL Eco City',3.1175,101.6745]);P.key=P.places.map(p=>norm(p[0]))}).catch(e=>console.warn('No place list',e.message));
+const SHORT={tmn:'taman',kg:'kampung',kampong:'kampung',jln:'jalan',bdr:'bandar',bkt:'bukit',sg:'sungai',sek:'seksyen',section:'seksyen',one:'1',hosp:'hospital',apt:'apartment',univ:'universiti',university:'universiti',mosque:'masjid',school:'sekolah'};
+function norm(t){return t.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,' ').trim().split(' ').map(w=>SHORT[w]||w).join(' ')}
+const metres=(a,o,b,p)=>Math.hypot((a-b)*MLAT,(o-p)*MLON);
+function search(t){const k=norm(t),w=k.split(' ');if(k.length<2||!P.key)return[];const out=[];P.key.forEach((n,i)=>{const ws=n.split(' ');let hit=0,s=0;for(const q of w){if(ws.includes(q)){hit++;s+=3}else if(ws.some(x=>x.startsWith(q))){hit++;s+=2}else if(q.length>3&&n.includes(q)){hit++;s+=1}}
+  if(hit<w.length&&!(hit&&w.length>1&&hit>=w.length-1&&n.length>3))return;if(hit<w.length)s-=4;if(n===k)s+=8;else if(n.startsWith(k))s+=3;out.push([s-n.length*.03,P.places[i],hit>=w.length])});const full=out.filter(x=>x[2]);return(full.length?full:out).sort((a,b)=>b[0]-a[0]).slice(0,8).map(x=>x[1])}
+function show(items,note){const l=$('list');opts=items;pick0=-1;l.replaceChildren(...items.map((p,i)=>{const e=document.createElement('li');e.role='option';e.id='o'+i;e.textContent=p[0];e.onmousedown=v=>v.preventDefault();e.onclick=()=>p[3]?p[3]():choose(p);return e}));
+ if(note){const e=document.createElement('li');e.className='note';e.textContent=note;l.prepend(e)}l.hidden=!items.length&&!note;$('place').setAttribute('aria-expanded',String(!l.hidden))}
+// Places without a bus stop named after them: ask Photon, a free OpenStreetMap search
+let ask=0;async function online(t){const id=++ask;show([],'Searching...');try{const r=await fetch('https://photon.komoot.io/api/?limit=6&lat=3.13&lon=101.68&bbox=101.2,2.7,102.0,3.5&q='+encodeURIComponent(t),{signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error(r.status);const j=await r.json();if(id!==ask)return;
+  const l=(j.features||[]).map(f=>[[f.properties.name||f.properties.street,f.properties.district||f.properties.city].filter(Boolean).join(', '),f.geometry.coordinates[1],f.geometry.coordinates[0]]).filter(p=>p[0]);show(l,l.length?'More places':'Nothing found. Try a nearby station, mall or road.')}
+ catch(e){if(id===ask)show([],'The wider search is not answering. Try a nearby station, mall or road.')}}
+function suggest(){ask++;const t=$('place').value.trim();if(norm(t).length<2)return show([]);const l=search(t);show([...l,['Search more places for "'+t+'"',0,0,()=>online(t)]],l.length?'':'No bus stop with that name')}
+const mark=()=>[...$('list').querySelectorAll('[role=option]')].forEach((e,i)=>{e.setAttribute('aria-selected',String(i===pick0));if(i===pick0){e.scrollIntoView({block:'nearest'});$('place').setAttribute('aria-activedescendant',e.id)}});
+$('place').oninput=suggest;$('place').onfocus=()=>{if($('place').value&&!spot)suggest()};$('place').onblur=()=>setTimeout(()=>show([]),150);
+$('place').onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(opts.length){pick0=(pick0+(e.key==='ArrowDown'?1:-1)+opts.length)%opts.length;mark()}}else if(e.key==='Escape')show([]);else if(e.key==='Enter'){const p=opts[Math.max(0,pick0)];if(p)p[3]?p[3]():choose(p)}};
+function choose(p){ask++;show([]);$('place').value=p[0];$('place').blur();$('q').value='';q='';status();const x=p[2]*MLON,y=p[1]*MLAT;
+ const st=P.stops.map(s=>[metres(s[1],s[2],p[1],p[2]),s]).filter(s=>s[0]<600).sort((a,b)=>a[0]-b[0]);
+ spot={n:p[0],y:p[1],x:p[2],stops:st,pass:Lines.passes(x,y,400)};sel=null;follow=false;cardT=0;held=0;view()}
+const view=()=>map.flyTo({center:[spot.x,spot.y],zoom:15.2,pitch:50,duration:1800,essential:true,offset:[0,innerWidth<600?-innerHeight*.12:0]});
+// buses on a route that still has to pass here, soonest first
+function coming(){const l=[];for(const b of buses.values()){const Q=b.m.q;if(!Q||!b.on||b.on.L!==Q.L)continue;const s=b.on.s,p=spot.pass.get(Q.L)?.filter(p=>p.s>s-15).sort((a,b)=>a.s-b.s)[0];if(!p)continue;
+  const d=Math.max(0,p.s-s),T=Lines.eta(Q.L,s,p.s,b.m.v);if(T>2700)continue;l.push({b,d,T,off:p.d,wait:s<250&&b.m.v<1&&d>300})}
+ return l.sort((a,b)=>a.wait-b.wait||a.T-b.T)}
+const mins=T=>T<45?'under 1 min':'about '+Math.max(1,Math.round(T/60))+' min';
+function nearby(){if(!spot||performance.now()<held)return;held=performance.now()+4000;$('pname').textContent=spot.n;const l=coming(),n=spot.stops[0],here=l.filter(c=>c.d<1000&&!c.wait).length;
+ $('pinfo').textContent=(n?'Nearest stop: '+n[1][0]+(n[0]<30?', right here. ':', '+Math.round(n[0]/10)*10+' m away. '):'No bus stop within 600 m. ')+(l.length?l.length+(l.length===1?' bus':' buses')+' on the way, '+here+' within 1 km.':'');
+ const box=$('rows'),top=box.scrollTop;box.replaceChildren(...l.slice(0,15).map(c=>{const e=document.createElement('button'),add=(t,x)=>{const y=document.createElement(t);y.textContent=x;e.append(y);return y};add('i',c.b.label).style.background=COL[c.b.cls];
+  const m=add('span',c.wait?'Waiting at the start of its route':(c.d<950?Math.round(c.d/50)*50+' m':(c.d/1000).toFixed(1)+' km')+' away');add('b',c.wait?'':mins(c.T));const s=document.createElement('small');s.textContent='Plate '+c.b.plate+(c.off>120?', passes '+Math.round(c.off/10)*10+' m from here':'');m.append(s);e.onclick=()=>pick(c.b);return e}));
+ if(!l.length){const e=document.createElement('p');e.textContent=ok?'No live buses are heading here right now.':'Waiting for the live feed...';box.append(e)}box.scrollTop=top}
+$('rows').onpointerdown=()=>held=performance.now()+8000;
+$('shut').onclick=()=>{spot=null;$('place').value='';cardT=0};$('back').onclick=()=>{sel=null;follow=false;cardT=0;held=0;view()};
+function pin(){if(!spot)return;for(const[,s]of spot.stops){const p=map.project([s[2],s[1]]);cx.beginPath();cx.arc(p.x,p.y,4.5,0,7);cx.fillStyle='#fff';cx.strokeStyle='#10203a';cx.lineWidth=2.5;cx.fill();cx.stroke()}
+ const p=map.project([spot.x,spot.y]);cx.beginPath();cx.moveTo(p.x,p.y);cx.bezierCurveTo(p.x-4,p.y-14,p.x-14,p.y-18,p.x-14,p.y-29);cx.arc(p.x,p.y-29,14,Math.PI,0);cx.bezierCurveTo(p.x+14,p.y-18,p.x+4,p.y-14,p.x,p.y);cx.fillStyle='#ffb400';cx.strokeStyle='#10203a';cx.lineWidth=2.5;cx.fill();cx.stroke();cx.beginPath();cx.arc(p.x,p.y-29,5,0,7);cx.fillStyle='#10203a';cx.fill()}
 // ---- Follow ----
 let flying=0,cardT=0;
 function pick(b){sel=b;follow=true;flying=performance.now()+1900;map.flyTo({center:[b.x,b.y],zoom:Math.max(17,map.getZoom()),pitch:62,bearing:b.a-35,duration:1800,essential:true});cardT=0}
 function another(){const c=[101.695,3.145],l=[...buses.values()].filter(b=>b!==sel&&shown(b)&&b.m.v>4&&Date.now()/1000-b.time<90);
  l.sort((a,b)=>Math.hypot(a.x-c[0],a.y-c[1])-Math.hypot(b.x-c[0],b.y-c[1]));if(l.length)pick(l[sel?Math.floor(Math.random()*l.length):0])}
-function card(){const e=$('card');e.hidden=!sel;if(!sel)return;e.replaceChildren();const add=(t,s='div')=>{const x=document.createElement(s);x.textContent=t;e.append(x)};
- add('Bus '+sel.label,'b');add(sel.name);add('Plate: '+(sel.plate||'not given'));add('Estimated speed: '+Math.round(sel.m.v*3.6)+' km/h');
+function card(){$('card').hidden=!sel;$('near').hidden=!spot||!!sel;document.body.classList.toggle('busy',!!spot);if(!sel){nearby();return}const e=$('facts');e.replaceChildren();$('back').hidden=!spot;if(spot)$('back').textContent='Back to '+spot.n;const add=(t,s='div')=>{const x=document.createElement(s);x.textContent=t;e.append(x)};
+ add('Bus '+sel.label,'b');add(sel.name);add('Plate: '+(sel.plate||'not given'));if(spot){const c=coming().find(c=>c.b===sel);if(c)add('Reaches '+spot.n+' in '+mins(c.T))}add('Estimated speed: '+Math.round(sel.m.v*3.6)+' km/h');
  if(sel.time)add('Last real position: '+Math.max(0,Math.round(Date.now()/1000-sel.time))+' sec ago');add(sel.on?'Driving on: its official route':sel.road?'Driving on: roads':'Driving on: rough estimate, no road found nearby');add(follow?'Following. Drag the map to stop.':'Click the bus to follow it.')}
 map.on('dragstart',()=>{follow=false;cardT=0});
 map.on('click',e=>{let best=null,d=45;for(const[x,y,b]of hits){const r=Math.min(Math.hypot(x-e.point.x,y-e.point.y),Math.hypot(x-e.point.x,y-38-e.point.y));if(r<d){d=r;best=b}}if(best)pick(best);else{sel=null;follow=false;cardT=0}});
-const go=(c,z)=>{sel=null;follow=false;cardT=0;map.flyTo({center:c,zoom:z,pitch:z<14?45:60,duration:1500,essential:true})};
+const go=(c,z)=>{sel=null;spot=null;$('place').value='';follow=false;cardT=0;map.flyTo({center:c,zoom:z,pitch:z<14?45:60,duration:1500,essential:true})};
 $('kl').onclick=()=>go([101.68,3.13],12);$('eco').onclick=()=>go([101.6745,3.1175],16);$('ride').onclick=another;
 $('q').oninput=()=>{q=$('q').value.trim().toUpperCase();if(sel&&!shown(sel)){sel=null;follow=false}status()};
 function frame(now){const dt=Math.min(100,now-last);last=now;step(now,dt);
  if(follow&&sel&&now>flying&&!map.isZooming()&&!map.isRotating())map.jumpTo({center:[sel.x,sel.y]});
  map.triggerRepaint();labels();if(now>cardT){card();cardT=now+1000}requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
-start.then(async function loop(){const first=!ok;await load();if(first&&ok)another();setTimeout(loop,EVERY)});
-window.__t={buses,map,Roads,get sel(){return sel}};
+start.then(async function loop(){const first=!ok;await load();if(first&&ok&&!spot)another();setTimeout(loop,EVERY)});
+window.__t={coming:()=>coming(),search,buses,map,Roads,get sel(){return sel}};
 }
 </script></body></html>

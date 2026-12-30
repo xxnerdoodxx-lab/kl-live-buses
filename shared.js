@@ -12,7 +12,7 @@ function read(buf){return (fields(new Uint8Array(buf))[2]||[]).flatMap(e=>{const
  const lat=pos[1]?.[0],lon=pos[2]?.[0];if(!(lat>2&&lat<4.5&&lon>100&&lon<103))return[];
  return[{lat,lon,dir:pos[3]?.[0]||0,speed:pos[5]?.[0]||0,time:v[5]?.[0]||0,route:str(trip[5]),plate:str(veh[3])||str(veh[1])}]})}
 // ---- Official bus routes: a bus on a known route moves along that route's line ----
-const Lines=(()=>{let by={};const hyp=Math.hypot,PI=Math.PI,CELL=200,sec={};
+const Lines=(()=>{let by={};const TYP=6.5,hyp=Math.hypot,PI=Math.PI,CELL=200,sec={};
  const turn=(a,b)=>Math.abs(((a-b)%(2*PI)+3*PI)%(2*PI)-PI);
  function load(o){by={};for(const[k,l]of Object.entries(o.lines)){const L=l.map((p,i)=>{const c=[0];for(let j=1;j<p.length;j++)c.push(c[j-1]+hyp(p[j][0]-p[j-1][0],p[j][1]-p[j-1][1]));return{id:k+'#'+i,p,c,len:c[c.length-1]}});for(const n of new Set([k,o.names[k]]))if(n)(by[n]??=[]).push(...L)}}
  const get=r=>by[r]||by[r.split(' ')[0]]||[];
@@ -24,7 +24,13 @@ const Lines=(()=>{let by={};const hyp=Math.hypot,PI=Math.PI,CELL=200,sec={};
  // learned speed on each 200 m of road, blended with this bus's own speed
  function learn(a,b,dt){const ds=Math.max(0,b.s-a.s),n=Math.max(1,Math.ceil(ds/CELL)),A=sec[b.L.id]??={};for(let j=0;j<n;j++){const k=Math.floor((a.s+ds*(j+.5)/n)/CELL),z=A[k]??=[0,0];z[0]+=ds/n;z[1]+=dt/n;if(z[1]>1800){z[0]/=2;z[1]/=2}}}
  function ahead(q,v,T){let s=q.s,n=0;const A=sec[q.L.id]||{};while(T>.01&&n++<80&&s<q.L.len){const z=A[Math.floor(s/CELL)],w=z?.5*z[1]/(z[1]+300):0,u=Math.max(.3,(1-w)*v+(z?w*z[0]/z[1]:0)),d=Math.min(u*T,CELL-s%CELL+.01);s+=d;T-=d/u}return Math.min(s,q.L.len)}
- return{load,match,at,learn,ahead,save:()=>Object.fromEntries(Object.entries(sec).map(([k,A])=>[k,Object.fromEntries(Object.entries(A).map(([c,z])=>[c,[Math.round(z[0]),Math.round(z[1])]]))])),restore:o=>Object.assign(sec,o||{}),
+ // where each route passes a point: closest spot on every pass within r metres
+ function passes(x,y,r){const out=new Map(),all=new Set(Object.values(by).flat());for(const L of all){const l=[];let cur=null;for(let i=0;i<L.p.length-1;i++){const a=L.p[i],b=L.p[i+1],dx=b[0]-a[0],dy=b[1]-a[1],l2=dx*dx+dy*dy;if(!l2)continue;
+   const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/l2)),d=hyp(a[0]+t*dx-x,a[1]+t*dy-y),s=L.c[i]+t*Math.sqrt(l2);if(d>r)continue;
+   if(!cur||s-cur.end>400){cur={s,d,end:s};l.push(cur)}else{cur.end=s;if(d<cur.d){cur.d=d;cur.s=s}}}if(l.length)out.set(L,l)}return out}
+ // seconds to drive from s to e: this bus's own speed counts most nearby, learned road speeds further on
+ function eta(L,s,e,v){const A=sec[L.id]||{},s0=s;let T=0,n=0;while(s<e&&n++<600){const z=A[Math.floor(s/CELL)]||[0,0],road=(z[0]+TYP*150)/(z[1]+150),w=.6*Math.exp(-(s-s0)/500),d=Math.min(e-s,CELL-s%CELL+.01);T+=d/Math.max(1.2,w*v+(1-w)*road);s+=d}return T}
+ return{load,match,at,learn,ahead,passes,eta,save:()=>Object.fromEntries(Object.entries(sec).map(([k,A])=>[k,Object.fromEntries(Object.entries(A).map(([c,z])=>[c,[Math.round(z[0]),Math.round(z[1])]]))])),restore:o=>Object.assign(sec,o||{}),
   slice:(q,need)=>{const i=q.L.c.findIndex(c=>c>q.s),e=q.L.c.findIndex(c=>c>q.s+need);return[at(q.L,q.s).slice(0,2),...(i<0?[]:q.L.p.slice(i,e<0?undefined:e+1))]}}})();
 // ---- Movement estimator: learns speeds and route paths from past reports (metres) ----
 const Learn=(()=>{let trails={},f=.85,num=0,den=0;const err=[],base=[],plain=[],hyp=Math.hypot,PI=Math.PI;

@@ -5,6 +5,7 @@ A live 3D map of Rapid KL and MRT feeder buses. It estimates where each bus is b
 * `index.html`: the map
 * `collect.js`: the robot that watches the buses for 20 minutes every hour and learns route paths and speeds
 * `routes.json`: official bus route lines from data.gov.my, with stretches that left the road repaired using OpenStreetMap (© OpenStreetMap contributors, ODbL)
+* `places.json`: searchable places, made from the official bus stop names
 * `roads.js`: keeps the buses on the streets, using the road lines in the map tiles
 * `shared.js`: the feed reader and estimator used by both
 * `data` branch: `learned.json`, what the robot has learned, with an error score for each session
